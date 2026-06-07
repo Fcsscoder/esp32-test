@@ -1,0 +1,37 @@
+services:
+  mosquitto:
+    image: eclipse-mosquitto:2
+    container_name: mqtt-broker
+    restart: unless-stopped
+    ports:
+      - "1883:1883"   # MQTT
+      - "9001:9001"   # MQTT over WebSockets (opcional, ex.: dashboards web)
+    volumes:
+      - ./mosquitto/config/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - mosquitto-data:/mosquitto/data
+      - mosquitto-log:/mosquitto/log
+    networks:
+      - mqtt-net
+
+  subscriber:
+    build: ./subscriber
+    container_name: mqtt-subscriber
+    restart: unless-stopped
+    depends_on:
+      - mosquitto
+    environment:
+      # Nome do serviço do broker na rede Docker (resolução por DNS interno)
+      MQTT_BROKER_URL: mqtt://mosquitto:1883
+      # Tópicos a assinar, separados por vírgula. "#" assina tudo.
+      MQTT_TOPICS: "#"
+      MQTT_CLIENT_ID: node-subscriber
+    networks:
+      - mqtt-net
+
+networks:
+  mqtt-net:
+    driver: bridge
+
+volumes:
+  mosquitto-data:
+  mosquitto-log:

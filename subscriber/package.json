@@ -1,0 +1,13 @@
+{
+  "name": "mqtt-subscriber",
+  "version": "1.0.0",
+  "description": "Assinante MQTT que exibe no console as mensagens recebidas do broker Mosquitto",
+  "main": "index.js",
+  "type": "commonjs",
+  "scripts": {
+    "start": "node index.js"
+  },
+  "dependencies": {
+    "mqtt": "^5.10.1"
+  }
+}

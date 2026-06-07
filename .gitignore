@@ -1,0 +1,13 @@
+# Node
+node_modules/
+npm-debug.log*
+yarn-error.log*
+
+# Dados/logs do Mosquitto (caso usem bind mount local)
+mosquitto/data/
+mosquitto/log/
+
+# Sistema
+.DS_Store
+Thumbs.db
+*.log

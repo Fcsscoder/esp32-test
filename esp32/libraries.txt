@@ -1,0 +1,2 @@
+# Bibliotecas usadas pelo sketch (Wokwi instala automaticamente)
+PubSubClient
