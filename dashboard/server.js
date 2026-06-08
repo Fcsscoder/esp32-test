@@ -1,14 +1,15 @@
 'use strict';
 
 /*
- * Dashboard SSR do ESP32
- * ----------------------
+ * Dashboard SSR — Monitor de qualidade do ar do ESP32
+ * ---------------------------------------------------
  * - Assina os tópicos MQTT do ESP32 (telemetria + status).
- * - Mantém o último estado e um histórico recente em memória.
- * - Renderiza o dashboard no servidor (Server Side Rendering) com EJS:
- *   ao abrir a página, o HTML já chega pronto com os dados atuais.
- * - Faz push das novas leituras em tempo real via SSE (Server-Sent Events),
- *   sem precisar recarregar a página.
+ * - Telemetria esperada: { device, count, mq135, pm25, samples?, uptime }
+ *     mq135 -> ppm (CO2 equivalente)   |   pm25 -> µg/m³
+ * - Classifica a qualidade do ar (adequada / moderada / inadequada).
+ * - Renderiza o dashboard no servidor (SSR) com EJS e faz push das novas
+ *   leituras via SSE (Server-Sent Events).
+ * - O cliente atualiza a EXIBIÇÃO a cada DISPLAY_INTERVAL_MS (30 s por padrão).
  *
  * Sem Nginx: o próprio Express abre a porta HTTP (PORT, padrão 3000).
  */
@@ -23,6 +24,47 @@ const BROKER_URL = process.env.MQTT_BROKER_URL || 'mqtt://localhost:1883';
 const TOPIC_TELEMETRY = process.env.MQTT_TOPIC_TELEMETRY || 'esp32/telemetria';
 const TOPIC_STATUS = process.env.MQTT_TOPIC_STATUS || 'esp32/status';
 const HISTORY_SIZE = Number(process.env.HISTORY_SIZE || 60); // pontos guardados p/ o gráfico
+// Cadência com que o navegador atualiza a exibição (requisito: 30 s).
+const DISPLAY_INTERVAL_MS = Number(process.env.DISPLAY_INTERVAL_MS || 30_000);
+
+// ===================== QUALIDADE DO AR =====================
+// Faixas de classificação (fonte única — também documentadas no README).
+//   MQ135 em ppm (CO2 equivalente) | PM2.5 em µg/m³
+const AIR_LEVELS = [
+  { key: 'boa', label: 'Adequada' },
+  { key: 'moderada', label: 'Moderada' },
+  { key: 'ruim', label: 'Inadequada' },
+  { key: 'muito_ruim', label: 'Muito inadequada' },
+];
+
+function levelMq135(ppm) {
+  if (ppm <= 800) return 0;
+  if (ppm <= 1200) return 1;
+  if (ppm <= 2000) return 2;
+  return 3;
+}
+function levelPm25(v) {
+  if (v <= 12) return 0;
+  if (v <= 35) return 1;
+  if (v <= 55) return 2;
+  return 3;
+}
+
+/** Veredito geral = a pior das duas classificações. */
+function classifyAir(mq135, pm25) {
+  const lm = levelMq135(mq135);
+  const lp = levelPm25(pm25);
+  const rank = Math.max(lm, lp);
+  const lvl = AIR_LEVELS[rank];
+  return {
+    key: lvl.key,
+    label: lvl.label,
+    rank,
+    adequate: rank === 0,
+    mq135Level: AIR_LEVELS[lm].key,
+    pm25Level: AIR_LEVELS[lp].key,
+  };
+}
 
 // ===================== ESTADO EM MEMÓRIA =====================
 const state = {
@@ -30,7 +72,8 @@ const state = {
   status: 'desconhecido', // online | offline | desconhecido
   latest: null, // último objeto de telemetria recebido
   lastUpdate: null, // ISO timestamp da última telemetria
-  history: [], // [{ t, temp, hum, count, uptime }]
+  air: null, // classificação da qualidade do ar do último dado
+  history: [], // [{ t, mq135, pm25, count, uptime }]
 };
 
 function pushHistory(entry) {
@@ -87,16 +130,20 @@ client.on('message', (topic, payload) => {
     }
 
     const t = new Date().toISOString();
+    const mq135 = Number(data.mq135);
+    const pm25 = Number(data.pm25);
+
     state.device = data.device || state.device;
     state.latest = data;
     state.lastUpdate = t;
+    state.air = classifyAir(mq135, pm25);
     // Se há telemetria chegando, o dispositivo está online.
     if (state.status !== 'online') state.status = 'online';
 
     const entry = {
       t,
-      temp: Number(data.temp),
-      hum: Number(data.hum),
+      mq135,
+      pm25,
       count: Number(data.count),
       uptime: Number(data.uptime),
     };
@@ -106,6 +153,7 @@ client.on('message', (topic, payload) => {
       entry,
       device: state.device,
       status: state.status,
+      air: state.air,
     });
   }
 });
@@ -135,10 +183,11 @@ function buildView() {
   return {
     device: state.device || 'dispositivo desconhecido',
     status: state.status,
-    temp: l != null ? Number(l.temp).toFixed(1) : '—',
-    hum: l != null ? Number(l.hum).toFixed(1) : '—',
+    mq135: l != null ? String(Math.round(Number(l.mq135))) : '—',
+    pm25: l != null ? Number(l.pm25).toFixed(1) : '—',
     count: l != null ? String(l.count) : '—',
     uptime: l != null ? formatUptime(l.uptime) : '—',
+    air: state.air || { key: 'desconhecido', label: 'Aguardando dados', rank: -1, adequate: false },
     lastUpdate: state.lastUpdate
       ? new Date(state.lastUpdate).toLocaleString('pt-BR')
       : 'nunca',
@@ -157,6 +206,7 @@ app.get('/', (req, res) => {
   const view = buildView();
   res.render('dashboard', {
     view,
+    displayInterval: DISPLAY_INTERVAL_MS,
     historyJSON: JSON.stringify(view.history),
   });
 });
@@ -193,6 +243,7 @@ app.get('/health', (req, res) =>
 
 const server = app.listen(PORT, () => {
   console.log(`[dashboard] 🌐 SSR rodando em http://localhost:${PORT}`);
+  console.log(`[dashboard] ⏱️  Exibição atualizada a cada ${DISPLAY_INTERVAL_MS / 1000}s`);
 });
 
 // ===================== ENCERRAMENTO LIMPO =====================

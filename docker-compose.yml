@@ -39,6 +39,8 @@ services:
       MQTT_TOPIC_TELEMETRY: "esp32/telemetria"
       MQTT_TOPIC_STATUS: "esp32/status"
       PORT: "3000"
+      # Cadência com que o navegador atualiza a exibição (requisito: 30 s)
+      DISPLAY_INTERVAL_MS: "30000"
     ports:
       - "3000:3000"   # dashboard SSR (front-end) — abra http://localhost:3000
     networks:

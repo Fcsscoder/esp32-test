@@ -1,13 +1,16 @@
 'use strict';
 
 /*
- * Cliente do dashboard.
- * O HTML já chega renderizado pelo servidor (SSR). Aqui apenas:
+ * Cliente do dashboard de qualidade do ar.
+ * O HTML já chega renderizado pelo servidor (SSR). Aqui:
  *  - desenhamos o gráfico a partir do histórico embutido;
- *  - escutamos o SSE (/events) e atualizamos os valores em tempo real.
+ *  - escutamos o SSE (/events) mas só ATUALIZAMOS A EXIBIÇÃO a cada
+ *    DISPLAY_INTERVAL (30 s): a telemetria que chega fica num buffer e é
+ *    aplicada de uma vez no fim de cada ciclo.
  */
 
 const HISTORY_MAX = 60;
+const DISPLAY_INTERVAL = Number(document.body.dataset.displayInterval) || 30000;
 
 // Histórico semeado pelo servidor (SSR) — evita o gráfico "piscar" vazio.
 let history = [];
@@ -16,6 +19,9 @@ try {
 } catch (_) {
   history = [];
 }
+
+// Última telemetria recebida ainda não exibida (aplicada no ciclo de 30 s).
+let pending = null;
 
 const canvas = document.getElementById('chart');
 
@@ -45,6 +51,13 @@ function setStatus(status) {
   setText('statusText', status);
 }
 
+function setAir(air) {
+  if (!air) return;
+  const banner = document.getElementById('airBanner');
+  if (banner) banner.className = 'air air--' + air.key;
+  setText('airVerdict', air.label);
+}
+
 // ---------- Gráfico (canvas vanilla, sem libs externas) ----------
 function niceRange(values, padRatio) {
   let min = Math.min.apply(null, values);
@@ -66,15 +79,15 @@ function drawChart() {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, cssW, cssH);
 
-  const pad = { l: 42, r: 44, t: 14, b: 26 };
+  const pad = { l: 48, r: 48, t: 14, b: 26 };
   const w = cssW - pad.l - pad.r;
   const h = cssH - pad.t - pad.b;
 
   const styles = getComputedStyle(document.documentElement);
   const cLine = styles.getPropertyValue('--line').trim() || '#243152';
   const cMuted = styles.getPropertyValue('--muted').trim() || '#8aa0c0';
-  const cTemp = styles.getPropertyValue('--temp').trim() || '#ff8a3d';
-  const cHum = styles.getPropertyValue('--hum').trim() || '#3da9ff';
+  const cMq135 = styles.getPropertyValue('--mq135').trim() || '#c084fc';
+  const cPm25 = styles.getPropertyValue('--pm25').trim() || '#38bdf8';
 
   if (!history.length) {
     ctx.fillStyle = cMuted;
@@ -84,15 +97,15 @@ function drawChart() {
     return;
   }
 
-  const temps = history.map((p) => p.temp);
-  const hums = history.map((p) => p.hum);
-  const tR = niceRange(temps, 0.2);
-  const hR = niceRange(hums, 0.2);
+  const mq = history.map((p) => p.mq135);
+  const pm = history.map((p) => p.pm25);
+  const mqR = niceRange(mq, 0.2);
+  const pmR = niceRange(pm, 0.2);
   const n = history.length;
 
   const xAt = (i) => pad.l + (n === 1 ? w / 2 : (i / (n - 1)) * w);
-  const yTemp = (v) => pad.t + h - ((v - tR.min) / (tR.max - tR.min)) * h;
-  const yHum = (v) => pad.t + h - ((v - hR.min) / (hR.max - hR.min)) * h;
+  const yMq = (v) => pad.t + h - ((v - mqR.min) / (mqR.max - mqR.min)) * h;
+  const yPm = (v) => pad.t + h - ((v - pmR.min) / (pmR.max - pmR.min)) * h;
 
   // Grade horizontal + rótulos dos dois eixos
   ctx.font = '11px ui-monospace, monospace';
@@ -107,14 +120,14 @@ function drawChart() {
     ctx.lineTo(pad.l + w, y);
     ctx.stroke();
 
-    const tVal = tR.max - (i / steps) * (tR.max - tR.min);
-    const hVal = hR.max - (i / steps) * (hR.max - hR.min);
-    ctx.fillStyle = cTemp;
+    const mqVal = mqR.max - (i / steps) * (mqR.max - mqR.min);
+    const pmVal = pmR.max - (i / steps) * (pmR.max - pmR.min);
+    ctx.fillStyle = cMq135;
     ctx.textAlign = 'right';
-    ctx.fillText(tVal.toFixed(1), pad.l - 6, y);
-    ctx.fillStyle = cHum;
+    ctx.fillText(String(Math.round(mqVal)), pad.l - 6, y);
+    ctx.fillStyle = cPm25;
     ctx.textAlign = 'left';
-    ctx.fillText(hVal.toFixed(0), pad.l + w + 6, y);
+    ctx.fillText(pmVal.toFixed(0), pad.l + w + 6, y);
   }
 
   // Rótulos de tempo (primeiro e último ponto)
@@ -152,8 +165,8 @@ function drawChart() {
     ctx.fill();
   }
 
-  plot(yTemp, temps, cTemp);
-  plot(yHum, hums, cHum);
+  plot(yMq, mq, cMq135);
+  plot(yPm, pm, cPm25);
 }
 
 // ---------- Tabela ----------
@@ -168,8 +181,8 @@ function prependRow(entry) {
   const time = new Date(entry.t).toLocaleTimeString('pt-BR');
   tr.innerHTML =
     '<td>' + time + '</td>' +
-    '<td>' + Number(entry.temp).toFixed(1) + '</td>' +
-    '<td>' + Number(entry.hum).toFixed(1) + '</td>' +
+    '<td>' + Math.round(Number(entry.mq135)) + '</td>' +
+    '<td>' + Number(entry.pm25).toFixed(1) + '</td>' +
     '<td>' + entry.count + '</td>';
   body.insertBefore(tr, body.firstChild);
 
@@ -178,19 +191,26 @@ function prependRow(entry) {
   }
 }
 
-// ---------- Atualização ao receber telemetria ----------
-function applyTelemetry(payload) {
+// ---------- Aplica a telemetria pendente (chamado a cada DISPLAY_INTERVAL) ----------
+function flushPending() {
+  if (!pending) return;
+  const payload = pending;
+  pending = null;
+
   const entry = payload.entry;
   history.push(entry);
   if (history.length > HISTORY_MAX) history.shift();
 
-  setText('tempValue', Number(entry.temp).toFixed(1));
-  setText('humValue', Number(entry.hum).toFixed(1));
+  setText('mq135Value', String(Math.round(Number(entry.mq135))));
+  setText('pm25Value', Number(entry.pm25).toFixed(1));
   setText('countValue', String(entry.count));
   setText('uptimeValue', formatUptime(entry.uptime));
   setText('lastUpdate', new Date(entry.t).toLocaleString('pt-BR'));
+  setText('airMq135', String(Math.round(Number(entry.mq135))));
+  setText('airPm25', Number(entry.pm25).toFixed(1));
   if (payload.device) setText('deviceName', payload.device);
   if (payload.status) setStatus(payload.status);
+  if (payload.air) setAir(payload.air);
 
   prependRow(entry);
   drawChart();
@@ -208,13 +228,16 @@ function connect() {
         drawChart();
       }
       if (snap.status) setStatus(snap.status);
+      if (snap.air) setAir(snap.air);
     } catch (_) {}
   });
 
+  // Telemetria fica pendente e só é exibida no ciclo de 30 s.
   es.addEventListener('telemetry', (e) => {
-    try { applyTelemetry(JSON.parse(e.data)); } catch (_) {}
+    try { pending = JSON.parse(e.data); } catch (_) {}
   });
 
+  // Status de conexão (online/offline) é aplicado de imediato.
   es.addEventListener('status', (e) => {
     try { setStatus(JSON.parse(e.data).status); } catch (_) {}
   });
@@ -227,3 +250,5 @@ function connect() {
 window.addEventListener('resize', drawChart);
 drawChart();
 connect();
+// A exibição dos dados de sensor é atualizada na cadência configurada (30 s).
+setInterval(flushPending, DISPLAY_INTERVAL);

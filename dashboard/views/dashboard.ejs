@@ -3,15 +3,15 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ESP32 · Dashboard de Telemetria</title>
+  <title>ESP32 · Qualidade do Ar</title>
   <link rel="stylesheet" href="/public/style.css" />
 </head>
-<body>
+<body data-display-interval="<%= displayInterval %>">
   <header class="topbar">
     <div class="brand">
-      <span class="logo">📡</span>
+      <span class="logo">🌬️</span>
       <div>
-        <h1>ESP32 · Telemetria</h1>
+        <h1>ESP32 · Qualidade do Ar</h1>
         <p class="device" id="deviceName"><%= view.device %></p>
       </div>
     </div>
@@ -22,25 +22,41 @@
   </header>
 
   <main>
+    <!-- Veredito da qualidade do ar -->
+    <section class="air air--<%= view.air.key %>" id="airBanner">
+      <div class="air__left">
+        <span class="air__label">Qualidade do ar</span>
+        <strong class="air__verdict" id="airVerdict"><%= view.air.label %></strong>
+      </div>
+      <div class="air__readings">
+        <span><i class="swatch swatch--mq135"></i>MQ135 <b id="airMq135"><%= view.mq135 %></b> ppm</span>
+        <span><i class="swatch swatch--pm25"></i>PM2.5 <b id="airPm25"><%= view.pm25 %></b> µg/m³</span>
+      </div>
+    </section>
+
     <section class="cards">
-      <article class="card card--temp">
-        <h2>Temperatura</h2>
-        <p class="value"><span id="tempValue"><%= view.temp %></span><span class="unit">°C</span></p>
+      <article class="card card--mq135">
+        <h2>MQ135 · Gases</h2>
+        <p class="value"><span id="mq135Value"><%= view.mq135 %></span><span class="unit">ppm</span></p>
+        <p class="hint">CO₂ equivalente</p>
       </article>
 
-      <article class="card card--hum">
-        <h2>Umidade</h2>
-        <p class="value"><span id="humValue"><%= view.hum %></span><span class="unit">%</span></p>
+      <article class="card card--pm25">
+        <h2>PM2.5 · Partículas</h2>
+        <p class="value"><span id="pm25Value"><%= view.pm25 %></span><span class="unit">µg/m³</span></p>
+        <p class="hint">Material particulado fino</p>
       </article>
 
       <article class="card card--count">
         <h2>Mensagens</h2>
         <p class="value"><span id="countValue"><%= view.count %></span></p>
+        <p class="hint">enviadas (a cada 30 s)</p>
       </article>
 
       <article class="card card--uptime">
         <h2>Uptime</h2>
         <p class="value value--sm"><span id="uptimeValue"><%= view.uptime %></span></p>
+        <p class="hint">tempo ligado</p>
       </article>
     </section>
 
@@ -48,8 +64,8 @@
       <div class="panel__head">
         <h2>Histórico</h2>
         <div class="legend">
-          <span class="legend__item"><i class="swatch swatch--temp"></i>Temperatura (°C)</span>
-          <span class="legend__item"><i class="swatch swatch--hum"></i>Umidade (%)</span>
+          <span class="legend__item"><i class="swatch swatch--mq135"></i>MQ135 (ppm)</span>
+          <span class="legend__item"><i class="swatch swatch--pm25"></i>PM2.5 (µg/m³)</span>
         </div>
       </div>
       <canvas id="chart" height="280"></canvas>
@@ -58,15 +74,15 @@
     <section class="panel">
       <div class="panel__head">
         <h2>Últimas leituras</h2>
-        <span class="muted">Atualizado: <span id="lastUpdate"><%= view.lastUpdate %></span></span>
+        <span class="muted">Atualiza a cada <%= Math.round(displayInterval / 1000) %>s · último: <span id="lastUpdate"><%= view.lastUpdate %></span></span>
       </div>
       <div class="table-wrap">
         <table class="readings">
           <thead>
             <tr>
               <th>Horário</th>
-              <th>Temp (°C)</th>
-              <th>Umidade (%)</th>
+              <th>MQ135 (ppm)</th>
+              <th>PM2.5 (µg/m³)</th>
               <th>#</th>
             </tr>
           </thead>
@@ -77,8 +93,8 @@
               <% view.history.slice().reverse().forEach(function (p) { %>
                 <tr>
                   <td><%= new Date(p.t).toLocaleTimeString('pt-BR') %></td>
-                  <td><%= Number(p.temp).toFixed(1) %></td>
-                  <td><%= Number(p.hum).toFixed(1) %></td>
+                  <td><%= Math.round(Number(p.mq135)) %></td>
+                  <td><%= Number(p.pm25).toFixed(1) %></td>
                   <td><%= p.count %></td>
                 </tr>
               <% }); %>
@@ -90,7 +106,7 @@
   </main>
 
   <footer class="foot">
-    <span class="muted">SSR · Express + EJS · push em tempo real via SSE</span>
+    <span class="muted">SSR · Express + EJS · push via SSE · exibição a cada <%= Math.round(displayInterval / 1000) %>s</span>
   </footer>
 
   <!-- Histórico inicial embutido pelo servidor (SSR) para o gráfico desenhar de imediato -->

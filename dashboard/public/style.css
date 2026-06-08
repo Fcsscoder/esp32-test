@@ -5,11 +5,12 @@
   --line: #243152;
   --text: #e6edf6;
   --muted: #8aa0c0;
-  --temp: #ff8a3d;
-  --hum: #3da9ff;
+  --mq135: #c084fc; /* gases (roxo) */
+  --pm25: #38bdf8;  /* partículas (azul) */
   --green: #2ec27e;
   --red: #ff5c6c;
   --amber: #f5c451;
+  --orange: #ff8a3d;
   --shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
   --radius: 16px;
 }
@@ -58,7 +59,6 @@ body {
 .status-badge .dot {
   width: 9px; height: 9px; border-radius: 50%;
   background: var(--muted);
-  box-shadow: 0 0 0 0 rgba(0,0,0,0);
 }
 .status-online  { color: var(--green); border-color: rgba(46,194,126,0.4); }
 .status-online  .dot { background: var(--green); animation: pulse 1.8s infinite; }
@@ -81,6 +81,38 @@ main {
   display: grid;
   gap: 22px;
 }
+
+/* ---------- Banner de qualidade do ar ---------- */
+.air {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  flex-wrap: wrap;
+  border-radius: var(--radius);
+  padding: 20px 24px;
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
+  background: var(--panel-2);
+}
+.air__left { display: flex; flex-direction: column; gap: 4px; }
+.air__label { font-size: 12px; letter-spacing: 0.6px; text-transform: uppercase; color: var(--muted); }
+.air__verdict { font-size: 30px; font-weight: 800; line-height: 1; }
+.air__readings { display: flex; gap: 22px; font-size: 14px; color: var(--text); flex-wrap: wrap; }
+.air__readings span { display: inline-flex; align-items: center; gap: 8px; }
+.air__readings b { font-variant-numeric: tabular-nums; }
+
+/* cores por nível (borda esquerda + halo do veredito) */
+.air { border-left: 6px solid var(--muted); }
+.air--boa        { border-left-color: var(--green);  }
+.air--boa        .air__verdict { color: var(--green);  }
+.air--moderada   { border-left-color: var(--amber);  }
+.air--moderada   .air__verdict { color: var(--amber);  }
+.air--ruim       { border-left-color: var(--orange); }
+.air--ruim       .air__verdict { color: var(--orange); }
+.air--muito_ruim { border-left-color: var(--red);    }
+.air--muito_ruim .air__verdict { color: var(--red);    }
+.air--desconhecido .air__verdict { color: var(--muted); font-size: 22px; }
 
 /* ---------- Cards ---------- */
 .cards {
@@ -105,8 +137,8 @@ main {
   width: 4px;
   background: var(--muted);
 }
-.card--temp::before  { background: var(--temp); }
-.card--hum::before   { background: var(--hum); }
+.card--mq135::before { background: var(--mq135); }
+.card--pm25::before  { background: var(--pm25); }
 .card--count::before { background: var(--green); }
 .card--uptime::before{ background: var(--amber); }
 
@@ -127,6 +159,7 @@ main {
 }
 .card .value--sm { font-size: 24px; }
 .card .unit { font-size: 16px; color: var(--muted); margin-left: 6px; font-weight: 500; }
+.card .hint { margin: 8px 0 0; font-size: 11px; color: var(--muted); }
 
 /* ---------- Panels ---------- */
 .panel {
@@ -149,8 +182,8 @@ main {
 .legend { display: flex; gap: 16px; font-size: 12px; color: var(--muted); }
 .legend__item { display: inline-flex; align-items: center; gap: 6px; }
 .swatch { width: 12px; height: 3px; border-radius: 2px; display: inline-block; }
-.swatch--temp { background: var(--temp); }
-.swatch--hum  { background: var(--hum); }
+.swatch--mq135 { background: var(--mq135); }
+.swatch--pm25  { background: var(--pm25); }
 
 #chart { width: 100%; display: block; }
 
@@ -177,7 +210,7 @@ main {
 .readings tr.empty td { text-align: center; color: var(--muted); padding: 22px; }
 .readings tbody tr:hover { background: rgba(26,37,64,0.5); }
 .row-new { animation: flash 1s ease; }
-@keyframes flash { from { background: rgba(61,169,255,0.18); } to { background: transparent; } }
+@keyframes flash { from { background: rgba(56,189,248,0.18); } to { background: transparent; } }
 
 /* ---------- Misc ---------- */
 .muted { color: var(--muted); font-size: 12px; }
@@ -185,4 +218,5 @@ main {
 
 @media (max-width: 720px) {
   .cards { grid-template-columns: repeat(2, 1fr); }
+  .air__verdict { font-size: 24px; }
 }

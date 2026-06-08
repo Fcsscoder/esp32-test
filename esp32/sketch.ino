@@ -1,10 +1,16 @@
 /*
- * ESP32 + MQTT  —  Firmware para o simulador Wokwi
- * --------------------------------------------------
- * Conecta no WiFi, conecta no broker MQTT (Mosquitto) e publica
- * telemetria simulada (temperatura, umidade, contador) em JSON a cada
- * PUBLISH_INTERVAL ms. Também assina um tópico de comando para demonstrar
- * a comunicação no sentido inverso (broker -> ESP32).
+ * ESP32 + MQTT  —  Monitor de qualidade do ar (Firmware p/ o simulador Wokwi)
+ * ---------------------------------------------------------------------------
+ * Conecta no WiFi, conecta no broker MQTT (Mosquitto) e monitora a qualidade
+ * do ar com dois sensores SIMULADOS por software:
+ *
+ *   - MQ135  -> gás / qualidade do ar, em ppm (CO2 equivalente)
+ *   - PM2.5  -> material particulado fino, em µg/m³
+ *
+ * Cadência (conforme requisito):
+ *   - LEITURA  do sensor a cada READ_INTERVAL    (1 s)   -> atualiza/acumula
+ *   - ENVIO    para a nuvem  a cada PUBLISH_INTERVAL (30 s) -> publica a MÉDIA
+ *     das leituras feitas no período (~30 amostras por mensagem).
  *
  * Bibliotecas (declaradas em libraries.txt):
  *   - PubSubClient (Nick O'Leary)
@@ -21,7 +27,7 @@
  *
  *   Opção 2 (teste rápido, sem o Docker local):
  *     Use um broker público:  MQTT_SERVER = "broker.emqx.io";  MQTT_PORT = 1883;
- *     (Lembre de apontar o subscriber Node.js para o mesmo broker.)
+ *     (Lembre de apontar o subscriber/dashboard Node.js para o mesmo broker.)
  *
  *   Opção 3 (avançada): Wokwi for VS Code + Private IoT Gateway,
  *     que dá ao ESP32 acesso à sua rede local (use o IP do host).
@@ -50,13 +56,20 @@ const char *TOPIC_STATUS    = "esp32/status";     // online/offline (retained + 
 const char *TOPIC_COMMAND   = "esp32/comando";    // ESP32 assina aqui
 
 // ===================== TEMPO / ESTADO ========================
-const unsigned long PUBLISH_INTERVAL = 5000; // publica a cada 5 s
+const unsigned long READ_INTERVAL    = 1000;  // lê o sensor a cada 1 s
+const unsigned long PUBLISH_INTERVAL = 30000; // envia para a nuvem a cada 30 s
+unsigned long lastRead    = 0;
 unsigned long lastPublish = 0;
-unsigned long msgCount = 0;
+unsigned long msgCount    = 0;
 
-// Valores simulados de sensor (random walk para variar de forma suave)
-float temperature = 25.0;
-float humidity    = 55.0;
+// Valores instantâneos simulados (random walk para variar de forma suave)
+float mq135ppm = 450.0; // qualidade do ar (CO2 equivalente), ppm
+float pm25     = 12.0;  // material particulado fino, µg/m³
+
+// Acumuladores do período (para publicar a média das leituras de 1 s)
+double mq135Sum   = 0.0;
+double pm25Sum    = 0.0;
+unsigned long sampleCount = 0;
 
 #define LED_PIN 2 // LED onboard do ESP32 DevKit (GPIO2)
 
@@ -123,29 +136,44 @@ void connectMQTT() {
 }
 
 // ------------------------------------------------------------
-// Atualiza os valores simulados de sensor (random walk limitado)
+// LEITURA (a cada 1 s): atualiza os valores simulados com um
+// random walk limitado e acumula para a média do período.
 // ------------------------------------------------------------
-void updateSimulatedSensor() {
-  temperature += (random(-10, 11) / 10.0); // ±1.0 °C
-  humidity    += (random(-10, 11) / 10.0); // ±1.0 %
+void readSensors() {
+  // MQ135 (ppm): passeio aleatório de ±20 ppm, limitado a faixa plausível
+  mq135ppm += random(-20, 21);
+  if (mq135ppm < 380)  mq135ppm = 380;
+  if (mq135ppm > 2500) mq135ppm = 2500;
 
-  if (temperature < 18) temperature = 18;
-  if (temperature > 32) temperature = 32;
-  if (humidity < 30) humidity = 30;
-  if (humidity > 80) humidity = 80;
+  // PM2.5 (µg/m³): passeio aleatório de ±2.0, não-negativo
+  pm25 += (random(-20, 21) / 10.0);
+  if (pm25 < 0)   pm25 = 0;
+  if (pm25 > 180) pm25 = 180;
+
+  mq135Sum += mq135ppm;
+  pm25Sum  += pm25;
+  sampleCount++;
+
+  Serial.printf("[SENSOR] MQ135=%.0f ppm | PM2.5=%.1f ug/m3 (amostra %lu)\n",
+                mq135ppm, pm25, sampleCount);
 }
 
 // ------------------------------------------------------------
-// Monta o JSON e publica a telemetria
+// ENVIO (a cada 30 s): publica a MÉDIA das leituras do período
+// e zera os acumuladores.
 // ------------------------------------------------------------
 void publishTelemetry() {
-  updateSimulatedSensor();
+  if (sampleCount == 0) return; // nada lido ainda
+
+  float mq135Avg = (float)(mq135Sum / sampleCount);
+  float pm25Avg  = (float)(pm25Sum / sampleCount);
   msgCount++;
 
-  char payload[160];
+  char payload[200];
   snprintf(payload, sizeof(payload),
-           "{\"device\":\"%s\",\"count\":%lu,\"temp\":%.1f,\"hum\":%.1f,\"uptime\":%lu}",
-           MQTT_CLIENT_ID, msgCount, temperature, humidity, millis() / 1000);
+           "{\"device\":\"%s\",\"count\":%lu,\"mq135\":%.0f,\"pm25\":%.1f,"
+           "\"samples\":%lu,\"uptime\":%lu}",
+           MQTT_CLIENT_ID, msgCount, mq135Avg, pm25Avg, sampleCount, millis() / 1000);
 
   bool ok = mqtt.publish(TOPIC_TELEMETRY, payload);
 
@@ -156,6 +184,11 @@ void publishTelemetry() {
 
   Serial.printf("[MQTT] %s -> %s | %s\n",
                 TOPIC_TELEMETRY, ok ? "OK" : "ERRO", payload);
+
+  // Zera os acumuladores para o próximo período
+  mq135Sum = 0.0;
+  pm25Sum  = 0.0;
+  sampleCount = 0;
 }
 
 // ------------------------------------------------------------
@@ -165,7 +198,7 @@ void setup() {
   pinMode(LED_PIN, OUTPUT);
   digitalWrite(LED_PIN, LOW);
 
-  Serial.println("\n=== ESP32 MQTT (Wokwi) ===");
+  Serial.println("\n=== ESP32 MQTT — Qualidade do ar (Wokwi) ===");
 
   connectWiFi();
 
@@ -184,8 +217,15 @@ void loop() {
   }
   mqtt.loop(); // mantém a conexão viva e processa mensagens recebidas
 
-  // Publica em intervalos regulares (sem bloquear o loop)
   unsigned long now = millis();
+
+  // LEITURA do sensor a cada 1 s (sem bloquear o loop)
+  if (now - lastRead >= READ_INTERVAL) {
+    lastRead = now;
+    readSensors();
+  }
+
+  // ENVIO para a nuvem a cada 30 s
   if (now - lastPublish >= PUBLISH_INTERVAL) {
     lastPublish = now;
     publishTelemetry();

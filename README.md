@@ -4,7 +4,7 @@ Ambiente Docker para validar a comunicação MQTT. Composto por três containers
 
 - **mosquitto** — broker MQTT ([Eclipse Mosquitto](https://mosquitto.org/)) que recebe as mensagens.
 - **subscriber** — aplicação Node.js que assina os tópicos e exibe no console (`console.log`) tudo que chega.
-- **dashboard** — aplicação Node.js (Express + EJS) que renderiza no servidor (SSR) um dashboard com a telemetria do ESP32 e atualiza em tempo real via SSE. Exposto em [http://localhost:3000](http://localhost:3000).
+- **dashboard** — aplicação Node.js (Express + EJS) que renderiza no servidor (SSR) um dashboard de **qualidade do ar** com a telemetria do ESP32 (MQ135 + PM2.5), classifica se o ar está adequado e atualiza a exibição a cada 30 s via SSE. Exposto em [http://localhost:3000](http://localhost:3000).
 
 ```
                           ┌─▶  subscriber  ──▶  console.log()
@@ -92,6 +92,22 @@ Variáveis de ambiente (em `docker-compose.yml`):
 | `MQTT_TOPIC_TELEMETRY` | `esp32/telemetria`      | Tópico da telemetria (JSON)            |
 | `MQTT_TOPIC_STATUS`    | `esp32/status`          | Tópico de status (online/offline)      |
 | `HISTORY_SIZE`         | `60`                    | Nº de leituras guardadas para o gráfico |
+| `DISPLAY_INTERVAL_MS`  | `30000`                 | Cadência de atualização da exibição (ms) |
+
+> A exibição dos dados é atualizada **a cada 30 s**: a telemetria que chega via
+> SSE fica num buffer e o navegador renderiza os novos valores ao fim de cada
+> ciclo (o status online/offline continua imediato).
+
+### Classificação da qualidade do ar
+
+O veredito exibido é a **pior** das duas classificações abaixo:
+
+| Nível            | MQ135 (ppm, CO₂-eq) | PM2.5 (µg/m³) |
+| ---------------- | ------------------- | ------------- |
+| Adequada         | ≤ 800               | ≤ 12          |
+| Moderada         | 801 – 1200          | 12 – 35       |
+| Inadequada       | 1201 – 2000         | 35 – 55       |
+| Muito inadequada | > 2000              | > 55          |
 
 ## Testando a comunicação
 
@@ -117,10 +133,19 @@ A mensagem deve aparecer no console do subscriber:
 
 ## ESP32 no Wokwi
 
-O firmware em `esp32/` (`sketch.ino`) conecta no WiFi, conecta no broker MQTT e
-publica telemetria simulada (JSON com temperatura, umidade e contador) a cada 5s
-no tópico `esp32/telemetria`. Como o subscriber assina `#`, essas mensagens
-aparecem automaticamente no console do Node.js.
+O firmware em `esp32/` (`sketch.ino`) é um **monitor de qualidade do ar**:
+conecta no WiFi e no broker MQTT e simula por software dois sensores —
+**MQ135** (gases / CO₂ equivalente, em ppm) e **PM2.5** (material particulado
+fino, em µg/m³).
+
+Cadências (conforme requisito):
+
+- **Leitura** do sensor a cada **1 s** (atualiza e acumula os valores).
+- **Envio** para a nuvem a cada **30 s**, publicando a **média** das leituras do
+  período (~30 amostras) em JSON no tópico `esp32/telemetria`.
+
+Como o subscriber assina `#` e o dashboard assina `esp32/telemetria`, essas
+mensagens aparecem automaticamente no console do Node.js e no dashboard.
 
 ### Como rodar no Wokwi
 
@@ -149,11 +174,14 @@ simulado alcançar o seu broker local, escolha uma das opções:
 
 ### Tópicos usados pelo firmware
 
-| Tópico             | Direção        | Conteúdo                                            |
-| ------------------ | -------------- | -------------------------------------------------- |
-| `esp32/telemetria` | ESP32 → broker | JSON: `{device, count, temp, hum, uptime}`         |
-| `esp32/status`     | ESP32 → broker | `online` / `offline` (retido, com Last Will)       |
-| `esp32/comando`    | broker → ESP32 | Comandos recebidos (exibidos no Serial Monitor)    |
+| Tópico             | Direção        | Conteúdo                                                     |
+| ------------------ | -------------- | ----------------------------------------------------------- |
+| `esp32/telemetria` | ESP32 → broker | JSON: `{device, count, mq135, pm25, samples, uptime}`       |
+| `esp32/status`     | ESP32 → broker | `online` / `offline` (retido, com Last Will)                |
+| `esp32/comando`    | broker → ESP32 | Comandos recebidos (exibidos no Serial Monitor)             |
+
+> `mq135` em ppm (CO₂ equivalente), `pm25` em µg/m³ e `samples` = número de
+> leituras de 1 s que entraram na média daquele envio.
 
 Para enviar um comando ao ESP32 a partir do broker:
 
