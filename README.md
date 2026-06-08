@@ -1,12 +1,15 @@
 # Ambiente de testes MQTT (Mosquitto + Node.js)
 
-Ambiente Docker para validar a comunicação MQTT. Composto por dois containers:
+Ambiente Docker para validar a comunicação MQTT. Composto por três containers:
 
 - **mosquitto** — broker MQTT ([Eclipse Mosquitto](https://mosquitto.org/)) que recebe as mensagens.
 - **subscriber** — aplicação Node.js que assina os tópicos e exibe no console (`console.log`) tudo que chega.
+- **dashboard** — aplicação Node.js (Express + EJS) que renderiza no servidor (SSR) um dashboard com a telemetria do ESP32 e atualiza em tempo real via SSE. Exposto em [http://localhost:3000](http://localhost:3000).
 
 ```
-ESP32 / Cliente MQTT  ──▶  Mosquitto Broker  ──▶  Node.js  ──▶  console.log()
+                          ┌─▶  subscriber  ──▶  console.log()
+ESP32  ──▶  Mosquitto  ──▶┤
+                          └─▶  dashboard   ──▶  SSR (HTML) + SSE  ──▶  navegador
 ```
 
 ## Estrutura
@@ -21,6 +24,12 @@ ESP32 / Cliente MQTT  ──▶  Mosquitto Broker  ──▶  Node.js  ──▶
 │   ├── Dockerfile
 │   ├── package.json            # dependência: mqtt
 │   └── index.js                # assina os tópicos e faz console.log
+├── dashboard/                  # dashboard SSR (Express + EJS) — porta 3000
+│   ├── Dockerfile
+│   ├── package.json            # dependências: express, ejs, mqtt
+│   ├── server.js               # assina MQTT, mantém estado e renderiza (SSR) + SSE
+│   ├── views/dashboard.ejs     # template renderizado no servidor
+│   └── public/                 # style.css + app.js (gráfico canvas + cliente SSE)
 └── esp32/                      # firmware para o simulador Wokwi
     ├── sketch.ino              # conecta no WiFi + MQTT e publica telemetria
     ├── diagram.json            # diagrama do Wokwi (placa ESP32 DevKit C v4)
@@ -30,15 +39,18 @@ ESP32 / Cliente MQTT  ──▶  Mosquitto Broker  ──▶  Node.js  ──▶
 ## Como executar
 
 ```bash
-# Sobe os dois containers (broker + subscriber)
+# Sobe os três containers (broker + subscriber + dashboard)
 docker compose up --build
 
 # Para ver os logs do subscriber em outra janela
 docker compose logs -f subscriber
 ```
 
-Os dois serviços compartilham a rede Docker `mqtt-net`. O subscriber resolve o
-broker pelo nome do serviço (`mosquitto`), definido em `MQTT_BROKER_URL`.
+Com o ambiente no ar, abra o dashboard em **[http://localhost:3000](http://localhost:3000)**.
+
+Os serviços compartilham a rede Docker `mqtt-net`. O subscriber e o dashboard
+resolvem o broker pelo nome do serviço (`mosquitto`), definido em
+`MQTT_BROKER_URL`.
 
 ## Configuração do subscriber
 
@@ -52,6 +64,34 @@ Variáveis de ambiente (definidas em `docker-compose.yml`):
 
 > `#` é um wildcard que assina **todos** os tópicos. Para tópicos específicos,
 > use por exemplo `MQTT_TOPICS: "sensores/temperatura,sensores/umidade"`.
+
+## Dashboard (SSR)
+
+A aplicação em `dashboard/` é um servidor **Node.js (Express + EJS)** que renderiza
+o painel **no servidor (Server Side Rendering)**: ao abrir a página, o HTML já chega
+pronto com os últimos dados. As novas leituras chegam **em tempo real via SSE**
+(Server-Sent Events), sem recarregar a página. Não há Nginx — o próprio Express
+abre a porta `3000`.
+
+Fluxo: o servidor assina `esp32/telemetria` e `esp32/status`, guarda o último estado
+e um histórico recente em memória, e faz `broadcast` para os navegadores conectados.
+
+| Rota         | Descrição                                                        |
+| ------------ | ---------------------------------------------------------------- |
+| `GET /`      | Dashboard renderizado no servidor (cards, gráfico e tabela)      |
+| `GET /events`| Stream SSE com as novas leituras (`telemetry` / `status`)        |
+| `GET /api/state` | Estado atual em JSON (último valor + histórico)              |
+| `GET /health`| Healthcheck (`{ ok, mqttConnected, clients }`)                   |
+
+Variáveis de ambiente (em `docker-compose.yml`):
+
+| Variável               | Padrão                  | Descrição                              |
+| ---------------------- | ----------------------- | -------------------------------------- |
+| `PORT`                 | `3000`                  | Porta HTTP do dashboard                |
+| `MQTT_BROKER_URL`      | `mqtt://mosquitto:1883` | URL do broker                          |
+| `MQTT_TOPIC_TELEMETRY` | `esp32/telemetria`      | Tópico da telemetria (JSON)            |
+| `MQTT_TOPIC_STATUS`    | `esp32/status`          | Tópico de status (online/offline)      |
+| `HISTORY_SIZE`         | `60`                    | Nº de leituras guardadas para o gráfico |
 
 ## Testando a comunicação
 

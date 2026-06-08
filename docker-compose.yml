@@ -28,6 +28,22 @@ services:
     networks:
       - mqtt-net
 
+  dashboard:
+    build: ./dashboard
+    container_name: mqtt-dashboard
+    restart: unless-stopped
+    depends_on:
+      - mosquitto
+    environment:
+      MQTT_BROKER_URL: mqtt://mosquitto:1883
+      MQTT_TOPIC_TELEMETRY: "esp32/telemetria"
+      MQTT_TOPIC_STATUS: "esp32/status"
+      PORT: "3000"
+    ports:
+      - "3000:3000"   # dashboard SSR (front-end) — abra http://localhost:3000
+    networks:
+      - mqtt-net
+
 networks:
   mqtt-net:
     driver: bridge

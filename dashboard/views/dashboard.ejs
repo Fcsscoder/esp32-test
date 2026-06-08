@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ESP32 · Dashboard de Telemetria</title>
+  <link rel="stylesheet" href="/public/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">📡</span>
+      <div>
+        <h1>ESP32 · Telemetria</h1>
+        <p class="device" id="deviceName"><%= view.device %></p>
+      </div>
+    </div>
+    <div class="status-badge status-<%= view.status %>" id="statusBadge">
+      <span class="dot"></span>
+      <span id="statusText"><%= view.status %></span>
+    </div>
+  </header>
+
+  <main>
+    <section class="cards">
+      <article class="card card--temp">
+        <h2>Temperatura</h2>
+        <p class="value"><span id="tempValue"><%= view.temp %></span><span class="unit">°C</span></p>
+      </article>
+
+      <article class="card card--hum">
+        <h2>Umidade</h2>
+        <p class="value"><span id="humValue"><%= view.hum %></span><span class="unit">%</span></p>
+      </article>
+
+      <article class="card card--count">
+        <h2>Mensagens</h2>
+        <p class="value"><span id="countValue"><%= view.count %></span></p>
+      </article>
+
+      <article class="card card--uptime">
+        <h2>Uptime</h2>
+        <p class="value value--sm"><span id="uptimeValue"><%= view.uptime %></span></p>
+      </article>
+    </section>
+
+    <section class="panel">
+      <div class="panel__head">
+        <h2>Histórico</h2>
+        <div class="legend">
+          <span class="legend__item"><i class="swatch swatch--temp"></i>Temperatura (°C)</span>
+          <span class="legend__item"><i class="swatch swatch--hum"></i>Umidade (%)</span>
+        </div>
+      </div>
+      <canvas id="chart" height="280"></canvas>
+    </section>
+
+    <section class="panel">
+      <div class="panel__head">
+        <h2>Últimas leituras</h2>
+        <span class="muted">Atualizado: <span id="lastUpdate"><%= view.lastUpdate %></span></span>
+      </div>
+      <div class="table-wrap">
+        <table class="readings">
+          <thead>
+            <tr>
+              <th>Horário</th>
+              <th>Temp (°C)</th>
+              <th>Umidade (%)</th>
+              <th>#</th>
+            </tr>
+          </thead>
+          <tbody id="readingsBody">
+            <% if (!view.history.length) { %>
+              <tr class="empty"><td colspan="4">Aguardando dados do ESP32…</td></tr>
+            <% } else { %>
+              <% view.history.slice().reverse().forEach(function (p) { %>
+                <tr>
+                  <td><%= new Date(p.t).toLocaleTimeString('pt-BR') %></td>
+                  <td><%= Number(p.temp).toFixed(1) %></td>
+                  <td><%= Number(p.hum).toFixed(1) %></td>
+                  <td><%= p.count %></td>
+                </tr>
+              <% }); %>
+            <% } %>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <span class="muted">SSR · Express + EJS · push em tempo real via SSE</span>
+  </footer>
+
+  <!-- Histórico inicial embutido pelo servidor (SSR) para o gráfico desenhar de imediato -->
+  <script id="bootstrap" type="application/json"><%- historyJSON %></script>
+  <script src="/public/app.js"></script>
+</body>
+</html>

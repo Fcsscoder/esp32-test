@@ -1,0 +1,15 @@
+{
+  "name": "esp32-dashboard",
+  "version": "1.0.0",
+  "description": "Dashboard SSR (Express + EJS) que exibe a telemetria do ESP32 recebida via MQTT, com atualização em tempo real por SSE",
+  "main": "server.js",
+  "type": "commonjs",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "ejs": "^3.1.10",
+    "express": "^4.21.2",
+    "mqtt": "^5.10.1"
+  }
+}
